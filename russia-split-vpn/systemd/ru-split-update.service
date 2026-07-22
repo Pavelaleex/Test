@@ -9,5 +9,6 @@ Type=oneshot
 WorkingDirectory=/opt/russia-split-vpn
 ExecStart=/usr/bin/python3 /opt/russia-split-vpn/generate.py \
     --out /var/www/vpn/allowed-ips.txt \
-    --list-out /var/www/vpn/allowed-ips.list
-# The output dir can be served by nginx over HTTPS so clients/routers pull it.
+    --list-out /var/www/vpn/allowed-ips.list \
+    --ru-out /var/www/vpn/ru-direct.list
+# The output dir is served by nginx over HTTPS so clients/routers pull it.

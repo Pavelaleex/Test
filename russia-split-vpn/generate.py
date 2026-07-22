@@ -85,6 +85,28 @@ def load_country_cidrs(sources, family: int):
     return []
 
 
+def merge(nets, family: int):
+    """Return the minimal CIDR set covering exactly the given networks (merges
+    adjacent/overlapping ranges). Used for the router bypass list."""
+    if family == 4:
+        addr_cls = ipaddress.IPv4Address
+    else:
+        addr_cls = ipaddress.IPv6Address
+    intervals = sorted(
+        (int(n.network_address), int(n.broadcast_address)) for n in nets
+    )
+    merged = []
+    for start, end in intervals:
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    result = []
+    for start, end in merged:
+        result += ipaddress.summarize_address_range(addr_cls(start), addr_cls(end))
+    return result
+
+
 def invert(exclude_nets, family: int):
     """Return the minimal set of CIDRs covering the whole address space *minus*
     the excluded networks. Works by merging the excludes into integer intervals
@@ -118,7 +140,11 @@ def invert(exclude_nets, family: int):
 
 
 def build(include_v6: bool):
+    """Return (allowed, ru_direct):
+    allowed    -> CIDRs to put in AllowedIPs (everything except RU + reserved)
+    ru_direct  -> the merged RU ranges themselves (for router bypass-by-dest)"""
     allowed = []
+    ru_direct = []
 
     log("Russia IPv4 ranges:")
     ru_v4 = load_country_cidrs(SOURCES_V4, 4)
@@ -128,6 +154,7 @@ def build(include_v6: bool):
     exclude_v4 = ru_v4 + [ipaddress.ip_network(x) for x in RESERVED_V4]
     v4 = invert(exclude_v4, 4)
     allowed += v4
+    ru_direct += merge(ru_v4, 4)
     log(f"  -> {len(v4)} IPv4 CIDRs tunnelled")
 
     if include_v6:
@@ -137,11 +164,12 @@ def build(include_v6: bool):
             exclude_v6 = ru_v6 + [ipaddress.ip_network(x) for x in RESERVED_V6]
             v6 = invert(exclude_v6, 6)
             allowed += v6
+            ru_direct += merge(ru_v6, 6)
             log(f"  -> {len(v6)} IPv6 CIDRs tunnelled")
         else:
             log("  no IPv6 data; leaving IPv6 out of AllowedIPs (v6 stays direct)")
 
-    return allowed
+    return allowed, ru_direct
 
 
 def main() -> None:
@@ -155,7 +183,12 @@ def main() -> None:
     )
     ap.add_argument(
         "--list-out", default=None,
-        help="also write one CIDR per line to this file (handy for routers)",
+        help="also write the AllowedIPs CIDRs one-per-line to this file",
+    )
+    ap.add_argument(
+        "--ru-out", default=None,
+        help="write the merged Russian ranges one-per-line here "
+        "(the bypass list for routers that route by destination)",
     )
     ap.add_argument(
         "--template", default=None,
@@ -171,7 +204,7 @@ def main() -> None:
     )
     args = ap.parse_args()
 
-    allowed = build(include_v6=not args.no_ipv6)
+    allowed, ru_direct = build(include_v6=not args.no_ipv6)
     line = ", ".join(str(n) for n in allowed)
 
     with open(args.out, "w") as f:
@@ -182,6 +215,11 @@ def main() -> None:
         with open(args.list_out, "w") as f:
             f.write("\n".join(str(n) for n in allowed) + "\n")
         log(f"Wrote CIDR list -> {args.list_out}")
+
+    if args.ru_out:
+        with open(args.ru_out, "w") as f:
+            f.write("\n".join(str(n) for n in ru_direct) + "\n")
+        log(f"Wrote Russia bypass list ({len(ru_direct)} CIDRs) -> {args.ru_out}")
 
     if args.template:
         with open(args.template) as f:

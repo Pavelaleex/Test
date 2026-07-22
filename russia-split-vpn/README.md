@@ -39,24 +39,45 @@ result. The censored side never needs to reach a blocked list.
 
 ## Setup
 
-### 1. Put the tool on your VPS
+### 1. One-command VPS setup (recommended)
+
+This installs everything on the VPS and stands up an **HTTPS endpoint** your
+devices/router pull the fresh list from. It is **additive** — it does not touch,
+restart, or reconfigure your AmneziaWG server, and it auto-picks a free port so
+it can't collide with Amnezia on 80/443.
+
+First get a free DuckDNS subdomain + token at https://www.duckdns.org (log in,
+type a subdomain, copy the token). Then, as root on the VPS:
 
 ```bash
-git clone <this-repo> russia-split-vpn
-cd russia-split-vpn
-sudo ./scripts/install.sh
+git clone <this-repo> russia-split-vpn && cd russia-split-vpn
+DUCKDNS_SUBDOMAIN=myvpn DUCKDNS_TOKEN=xxxx-xxxx-xxxx EMAIL=you@mail.com \
+    sudo -E ./scripts/bootstrap.sh
 ```
 
-That installs to `/opt/russia-split-vpn`, enables a **weekly** systemd timer to
-keep the list fresh, and writes the output to `/var/www/vpn/`.
+It installs nginx, gets a real auto-renewing Let's Encrypt cert (via a DNS
+challenge, so **no port 80 needed**), enables the weekly refresh, and prints
+your endpoint URLs:
 
-Or run it by hand, no install:
+```
+https://myvpn.duckdns.org:8443/allowed-ips.txt   <- paste into a client AllowedIPs
+https://myvpn.duckdns.org:8443/ru-direct.list    <- Russian ranges (router bypass)
+```
+
+**No DuckDNS?** `CERT_MODE=selfsigned sudo -E ./scripts/bootstrap.sh` serves over
+HTTPS with a self-signed cert (it prints the fingerprint to trust on clients).
+**Own a domain?** `DOMAIN=vpn.example.com EMAIL=... CERT_MODE=http sudo -E ./scripts/bootstrap.sh`.
+
+> Why DuckDNS: you have no domain, and a real trusted cert means every device
+> (and the router) pulls the list with zero certificate warnings and it renews
+> itself. The DNS challenge is what lets it coexist with Amnezia without fighting
+> over ports.
+
+### 1b. Or just generate the list by hand (no endpoint)
 
 ```bash
-python3 generate.py --out allowed-ips.txt
+python3 generate.py --out allowed-ips.txt         # pure stdlib, Python 3.7+
 ```
-
-Only requires **Python 3.7+** — pure standard library, no `pip install`.
 
 ### 2. Build your client config
 
@@ -82,14 +103,29 @@ WireGuard, just delete those lines from the template.
 
 That's the whole point. No more toggling.
 
-## Keeping the list current
+## Auto-updating (so you never re-import)
 
-Russian IP allocations drift slowly, so a **weekly** refresh is plenty — the
-installed `ru-split-update.timer` handles it. Serve `/var/www/vpn/allowed-ips.txt`
-over HTTPS with nginx so your devices (or a router) can pull the latest list,
-or just `scp` it when you think of it. Stale-by-a-few-weeks only means a handful
-of freshly-allocated Russian IPs briefly route through Riga — harmless, just
-slightly higher ping on those until the next refresh.
+The VPS regenerates the lists **weekly** (the `ru-split-update.timer` the
+bootstrap installed) and serves them at your HTTPS endpoint. How each client
+stays current:
+
+- **Phone / laptop (Amnezia app):** the app can't be scripted, so re-import the
+  `.conf` occasionally (a stale list only costs a little ping on newly-allocated
+  RU IPs). Most people set-and-forget for months.
+- **A Linux client / mini-PC / anything with `wg-quick`:** run
+  [`scripts/client-update.sh`](scripts/client-update.sh) from cron — it pulls the
+  fresh `AllowedIPs` from your endpoint and applies it to the *running* tunnel
+  with `wg syncconf` (no drop):
+  ```bash
+  ENDPOINT=https://myvpn.duckdns.org:8443 IFACE=wg0 ./scripts/client-update.sh
+  ```
+- **Whole home (Keenetic router):** see [`router/keenetic.md`](router/keenetic.md).
+  The router pulls `ru-direct.list` from the endpoint on a schedule and every
+  device on your Wi-Fi gets the split automatically — with AmneziaWG obfuscation
+  preserved.
+
+A few-weeks-stale list is harmless: at worst a handful of freshly-allocated
+Russian IPs briefly route through Riga (slightly higher ping) until the next pull.
 
 ## Options
 
@@ -133,8 +169,20 @@ does country-level split tunneling produces a comparable list.
 ## Files
 
 ```
-generate.py                     core: fetch RU ranges, invert, emit AllowedIPs
+generate.py                     core: fetch RU ranges, invert, emit routing lists
 templates/client.conf.template  AmneziaWG client template with {{ALLOWED_IPS}}
-scripts/install.sh              install to /opt + enable the weekly timer
+scripts/bootstrap.sh            one-command VPS setup: nginx + HTTPS endpoint + timer
+scripts/client-update.sh        Linux/wg-quick client: pull + apply live (wg syncconf)
+scripts/keenetic-bypass.sh      DIY Keenetic ipset bypass (Entware) — see router doc
+scripts/install.sh              minimal install (generator + timer, no endpoint)
+router/keenetic.md              whole-home recipe: AmneziaWG + keen-pbr bypass
 systemd/ru-split-update.*       weekly refresh service + timer
+```
+
+## Endpoint outputs (served over HTTPS by the bootstrap)
+
+```
+allowed-ips.txt    the AllowedIPs line: whole internet minus Russia minus LAN
+allowed-ips.list   same CIDRs, one per line
+ru-direct.list     the Russian ranges themselves (router "bypass by destination")
 ```

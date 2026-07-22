@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh Russia-exclude AllowedIPs list
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Adjust paths if you install elsewhere.
+WorkingDirectory=/opt/russia-split-vpn
+ExecStart=/usr/bin/python3 /opt/russia-split-vpn/generate.py \
+    --out /var/www/vpn/allowed-ips.txt \
+    --list-out /var/www/vpn/allowed-ips.list
+# The output dir can be served by nginx over HTTPS so clients/routers pull it.

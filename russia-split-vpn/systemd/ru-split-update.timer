@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly refresh of the Russia-exclude AllowedIPs list
+
+[Timer]
+# Russian IP allocations change slowly; weekly is plenty. Randomized delay
+# avoids hammering the source at the exact same second as everyone else.
+OnCalendar=Sun 04:00
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

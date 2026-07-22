@@ -1,0 +1,34 @@
+# AmneziaWG client config — split-tunnel: everything EXCEPT Russia goes through Riga.
+#
+# Fill in the placeholders below with the values from your existing Amnezia
+# client config (the one Amnezia already generated for you). The only line this
+# toolkit changes is AllowedIPs — {{ALLOWED_IPS}} is replaced by generate.py
+# with "the whole internet minus Russia minus your LAN".
+#
+# If you use plain WireGuard (not AmneziaWG), just delete the Jc/Jmin/Jmax/
+# S1/S2/H1..H4 lines — everything else is identical.
+
+[Interface]
+Address = REPLACE_WITH_YOUR_CLIENT_ADDRESS        # e.g. 10.8.1.2/32
+DNS = 1.1.1.1, 1.0.0.1                            # foreign DNS, resolves over the tunnel
+PrivateKey = REPLACE_WITH_YOUR_CLIENT_PRIVATE_KEY
+
+# --- AmneziaWG obfuscation (copy these verbatim from your Amnezia config) ---
+Jc = REPLACE
+Jmin = REPLACE
+Jmax = REPLACE
+S1 = REPLACE
+S2 = REPLACE
+H1 = REPLACE
+H2 = REPLACE
+H3 = REPLACE
+H4 = REPLACE
+
+[Peer]
+PublicKey = REPLACE_WITH_SERVER_PUBLIC_KEY
+PresharedKey = REPLACE_WITH_PRESHARED_KEY          # omit if you don't use one
+Endpoint = REPLACE_WITH_RIGA_IP:REPLACE_WITH_PORT
+PersistentKeepalive = 25
+
+# Auto-generated: the whole internet minus Russia minus private ranges.
+AllowedIPs = {{ALLOWED_IPS}}

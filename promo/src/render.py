@@ -1,4 +1,4 @@
-import sys, os, time, subprocess, numpy as np
+import sys, os, time, tempfile, subprocess, numpy as np
 import imageio_ffmpeg
 from film import *
 import audio as A
@@ -25,7 +25,7 @@ def render(tag):
     W, H = FORMATS[tag]
     f = Fmt(W, H)
     n = int(round(DUR * FPS))
-    wav = f"{OUT}/.bed_{tag}.wav"
+    wav = os.path.join(tempfile.gettempdir(), f"pourpour_bed_{tag}.wav")
     A.write_wav(wav, A.make_bed(DUR, ACCENTS, SWELLS))
     dst = f"{OUT}/pourpour_perfect_flow_{tag}.mp4"
     cmd = [FF, "-y", "-loglevel", "error",

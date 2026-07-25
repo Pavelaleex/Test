@@ -9,6 +9,12 @@ the four supplied product photographs. No stock footage, no licensed music.
 | `pourpour_perfect_flow_1x1.mp4` | 1080×1080 | Feed post, marketplace listings |
 | `pourpour_perfect_flow_16x9.mp4` | 1920×1080 | Site hero, YouTube, wholesale deck |
 
+All three are 31 s, 30 fps, H.264 + AAC, 8–9 MB, `+faststart` for web playback.
+
+`stills/` holds five frames pulled at 1440×2560 (and one at 2560×1440) straight from
+the renderer rather than the compressed video — use them for the product page, video
+thumbnails and press.
+
 ---
 
 ## The idea

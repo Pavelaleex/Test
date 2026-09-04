@@ -178,6 +178,25 @@ const clamp = (v,a,b) => v < a ? a : v > b ? b : v;
 const lerp = (a,b,u) => a + (b-a)*u;
 function smooth(a,b,x){ const u = clamp((x-a)/(b-a),0,1); return u*u*(3-2*u); }
 
+// value noise + fbm — all organic shapes and textures derive from these
+function hash2(a,b){
+  let n = (a|0)*374761393 + (b|0)*668265263;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+function noise2(x,y){
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const u = x-xi, v = y-yi;
+  const su = u*u*(3-2*u), sv = v*v*(3-2*v);
+  return lerp(lerp(hash2(xi,yi), hash2(xi+1,yi), su),
+              lerp(hash2(xi,yi+1), hash2(xi+1,yi+1), su), sv);
+}
+function fbm(x,y,oct=4){
+  let a = 0, amp = 0.5, f = 1;
+  for (let i = 0; i < oct; i++){ a += amp*noise2(x*f, y*f); amp *= 0.5; f *= 2; }
+  return a;
+}
+
 // ---------- scene constants ----------
 const M = { x: W*0.54, y: H*0.42 };   // moon centre
 const R = 118;                        // moon radius
@@ -210,31 +229,62 @@ moonTex.width = moonTex.height = TEX;
 (function bakeMoon(){
   const g = moonTex.getContext("2d");
   const r = TEX/2;
+  // per-pixel albedo: fbm regolith mottling; low-frequency dark maria, near-side biased
+  const img = g.createImageData(TEX, TEX);
+  const d = img.data;
+  for (let py = 0; py < TEX; py++){
+    for (let px = 0; px < TEX; px++){
+      const dx = (px-r)/r, dy = (py-r)/r;
+      const rr = dx*dx + dy*dy;
+      const i = (py*TEX+px)*4;
+      if (rr > 1){ d[i+3] = 0; continue; }
+      const m = fbm(px*0.013 + 7.3, py*0.013 + 2.1, 5);        // fine regolith
+      const big = fbm(px*0.004 + 31.7, py*0.004 + 11.9, 3);    // continental scale
+      let v = 206 + (m-0.5)*40 + (big-0.5)*24;
+      // maria: dark where the large-scale field dips, biased upper-left
+      const mar = fbm(px*0.005 + 91.2, py*0.005 + 55.4, 3) + 0.16*(dx*0.6 + dy*0.6);
+      if (mar < 0.44) v -= (0.44-mar)*150;
+      // limb darkening + sun from lower-right
+      const lambert = Math.sqrt(Math.max(0, 1-rr));
+      const sun = clamp(0.55 + 0.45*(dx*0.55 + dy*0.35) , 0, 1);
+      v *= (0.55 + 0.45*lambert) * (0.74 + 0.26*sun);
+      v = clamp(v, 40, 252);
+      d[i] = v; d[i+1] = v*0.985; d[i+2] = v*0.955; d[i+3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  // craters on top: shadowed floor, sun-catching rim on the up-sun side
+  g.save();
   g.beginPath(); g.arc(r,r,r,0,Math.PI*2); g.clip();
-  g.fillStyle = "#d6d3cc"; g.fillRect(0,0,TEX,TEX);
-  // maria — dark basalt plains, upper-left biased like the near side
-  const maria = [[0.34,0.28,0.20],[0.55,0.24,0.15],[0.27,0.48,0.17],[0.50,0.44,0.13],[0.66,0.38,0.10],[0.40,0.60,0.11]];
-  for (const [mx,my,mr] of maria){
-    g.beginPath();
-    g.ellipse(mx*TEX, my*TEX, mr*TEX, mr*TEX*0.8, rnd()*3, 0, Math.PI*2);
-    g.fillStyle = "rgba(168,166,162,0.4)"; g.fill();
+  for (let i = 0; i < 210; i++){
+    const a = rnd()*Math.PI*2, dd = Math.sqrt(rnd())*r*0.95;
+    const x = r + Math.cos(a)*dd, y = r + Math.sin(a)*dd;
+    const cr = 1.2 + rnd()*rnd()*10;
+    g.beginPath(); g.arc(x, y, cr, 0, Math.PI*2);
+    g.fillStyle = `rgba(92,90,88,${0.15+rnd()*0.20})`; g.fill();
+    g.beginPath(); g.arc(x + cr*0.3, y + cr*0.2, cr*0.75, 0, Math.PI*2);
+    g.fillStyle = `rgba(236,233,226,${0.11+rnd()*0.14})`; g.fill();
   }
-  // craters
-  for (let i = 0; i < 130; i++){
-    const a = rnd()*Math.PI*2, d = Math.sqrt(rnd())*r*0.96;
-    const x = r + Math.cos(a)*d, y = r + Math.sin(a)*d;
-    const cr = 1.5 + rnd()*rnd()*11;
-    g.beginPath(); g.arc(x,y,cr,0,Math.PI*2);
-    g.fillStyle = `rgba(120,118,114,${0.12+rnd()*0.2})`; g.fill();
-    g.beginPath(); g.arc(x - cr*0.25, y - cr*0.25, cr*0.7, 0, Math.PI*2);
-    g.fillStyle = `rgba(226,223,216,${0.10+rnd()*0.15})`; g.fill();
+  g.restore();
+})();
+
+// creature skin: baked fbm mottle, multiplied over the body each frame
+const skinTex = document.createElement("canvas");
+skinTex.width = skinTex.height = 512;
+(function bakeSkin(){
+  const g = skinTex.getContext("2d");
+  const img = g.createImageData(512, 512);
+  const d = img.data;
+  for (let py = 0; py < 512; py++){
+    for (let px = 0; px < 512; px++){
+      const i = (py*512+px)*4;
+      const n = fbm(px*0.016 + 3.7, py*0.016 + 8.9, 5);
+      const ridge = Math.abs(fbm(px*0.006 + 41.1, py*0.006 + 17.3, 3) - 0.5)*2; // plate seams
+      let v = 148 + (n-0.5)*150 - ridge*55;
+      d[i] = d[i+1] = d[i+2] = clamp(v, 40, 230); d[i+3] = 255;
+    }
   }
-  // bake solar illumination: sun low-right, limb darkening to the left
-  const lg = g.createLinearGradient(0,0,TEX,TEX*0.3);
-  lg.addColorStop(0, "rgba(70,76,86,0.55)");
-  lg.addColorStop(0.45, "rgba(120,124,132,0.18)");
-  lg.addColorStop(1, "rgba(255,255,255,0)");
-  g.fillStyle = lg; g.fillRect(0,0,TEX,TEX);
+  g.putImageData(img, 0, 0);
 })();
 
 // ---------- precomputed geometry ----------
@@ -295,18 +345,22 @@ const ring = Array.from({length: 64}, () => ({
   size: 0.8+rnd()*1.8, born: 6.5+rnd()*1.4
 }));
 
-// creature body silhouette harmonics + skin blotches + fissures
-const harm = [[3, 0.05+rnd()*0.03, rnd()*6], [5, 0.035, rnd()*6], [8, 0.02, rnd()*6]];
-const blotch = Array.from({length: 16}, () => ({
-  a: rnd()*Math.PI*2, d: 0.25+rnd()*0.6, r: 0.05+rnd()*0.11, o: 0.05+rnd()*0.06
-}));
-const fissures = Array.from({length: 7}, () => {
+// creature silhouette seed + bioluminescent fissures + tendril geometry
+const SIL_SEED = rnd()*100;
+const fissures = Array.from({length: 6}, () => {
   const a0 = rnd()*Math.PI*2;
-  return { a0, len: 0.4+rnd()*0.5, bend: (rnd()-0.5)*0.8, w: 1+rnd()*1.6, ph: rnd()*6 };
+  return { a0, len: 0.4+rnd()*0.5, bend: (rnd()-0.5)*0.8, w: 1+rnd()*1.4, ph: rnd()*6 };
 });
-const spines = Array.from({length: 9}, (_, i) => ({
-  a: -2.65 + i*0.22 + (rnd()-0.5)*0.08, len: 0.08+rnd()*0.13, w: 0.09+rnd()*0.07
+const tendrils = Array.from({length: 4}, (_, i) => ({
+  ya: (-0.65 + i*0.42) + (rnd()-0.5)*0.15,   // anchor height on the body, ×B
+  len: 1.6 + rnd()*1.1,                       // length, ×B
+  w0: 0.10 + rnd()*0.07,                      // root half-width, ×B
+  seed: rnd()*40, ph: rnd()*6
 }));
+const JAW_SEED = [rnd()*60, rnd()*60];
+const teeth = [0,1].map(() => Array.from({length: 7}, () => ({
+  u: 0, len: 9 + rnd()*14, tilt: (rnd()-0.5)*0.5, hw: 4 + rnd()*4
+})).map((tt, k) => (tt.u = 0.2 + k*0.095 + (rnd()-0.5)*0.03, tt)));
 
 // ---------- timeline helpers ----------
 function biteFront(t){ // boundary x (moon-local); left of this is gone
@@ -337,9 +391,11 @@ function drawSky(g){
 }
 
 function bodyRadius(theta, B){
-  let r = B;
-  for (const [k,amp,ph] of harm) r += B*amp*Math.sin(k*theta + ph);
-  return r;
+  // fbm-modulated silhouette: broad lobes plus fine crag detail
+  const cx = Math.cos(theta), cy = Math.sin(theta);
+  const lobes = (fbm(cx*1.8 + SIL_SEED, cy*1.8 + SIL_SEED, 3) - 0.5) * 0.30;
+  const crags = (fbm(cx*7 + SIL_SEED*2, cy*7 + SIL_SEED*2, 4) - 0.5) * 0.13;
+  return B * (1 + lobes + crags);
 }
 
 function drawCreature(g, t){
@@ -347,73 +403,64 @@ function drawCreature(g, t){
   if (e <= 0.001) return;
 
   const skyC = skyAt(cy);
-  const dark = [57,66,79], mid = [85,96,111], lit = [117,129,144];
+  const dark = [48,56,68], mid = [80,90,104], lit = [116,127,141];
   const hz = 0.30 - 0.10*smooth(T_EMERGE, T_BITE, t); // haze eases as it looms
   const mix = (c) => [lerp(c[0],skyC[0],hz), lerp(c[1],skyC[1],hz), lerp(c[2],skyC[2],hz)];
 
   g.save();
   g.translate(cx, cy);
 
-  // trailing tendrils, behind the body — two strokes each for a rough taper
-  g.strokeStyle = rgba(mix(dark), 0.9);
-  g.lineCap = "round";
-  for (let i = 0; i < 3; i++){
-    const ya = (-0.5 + i*0.5)*B;
-    const sway = Math.sin(t*0.35 + i*2.1)*0.07*B;
-    for (const [wf, lf] of [[0.17, 0.55], [0.09, 1]]){
-      g.lineWidth = B*(wf - i*0.015);
-      g.beginPath();
-      g.moveTo(-B*0.4, ya*0.5);
-      g.bezierCurveTo(-B*1.2*lf, ya + sway, -B*1.9*lf, ya*1.3 - sway, -B*2.5*lf, ya*1.5 + sway*0.5);
-      g.stroke();
+  // trailing appendages, behind the body: tapered polygons with noise-wobbled spines
+  g.fillStyle = rgba(mix(dark), 0.92);
+  for (const td of tendrils){
+    const segs = 26;
+    const up = [], dn = [];
+    const sway = Math.sin(t*0.3 + td.ph)*0.05;
+    for (let s = 0; s <= segs; s++){
+      const u = s/segs;
+      const px = -B*(0.35 + u*td.len);
+      const wob = (fbm(u*2.6 + td.seed, td.seed, 3) - 0.5) * B * 0.35 * u;
+      const py = td.ya*B*(0.5 + u) + wob + sway*B*u;
+      const hw = B*td.w0*(1-u)*(0.8 + 0.5*noise2(u*6 + td.seed, td.seed));
+      up.push([px, py-hw]); dn.push([px, py+hw]);
     }
-  }
-
-  // dorsal structures
-  g.fillStyle = rgba(mix(dark), 0.95);
-  for (const s of spines){
-    const br = bodyRadius(s.a, B)*0.98;
-    const bx = Math.cos(s.a)*br, by = Math.sin(s.a)*br;
-    const tx = Math.cos(s.a)*br*(1+s.len), ty = Math.sin(s.a)*br*(1+s.len);
-    const px = -Math.sin(s.a)*B*s.w, py = Math.cos(s.a)*B*s.w;
     g.beginPath();
-    g.moveTo(bx-px, by-py); g.lineTo(tx, ty); g.lineTo(bx+px, by+py);
+    up.forEach(([x,y],i) => i ? g.lineTo(x,y) : g.moveTo(x,y));
+    for (let s = segs; s >= 0; s--) g.lineTo(dn[s][0], dn[s][1]);
     g.closePath(); g.fill();
   }
 
-  // main body mass
-  const grad = g.createRadialGradient(B*0.5, -B*0.1, B*0.2, 0, 0, B*1.25);
+  // main body mass — silhouette entirely from fbm, so no geometric tell
+  const grad = g.createRadialGradient(B*0.5, -B*0.1, B*0.2, 0, 0, B*1.3);
   grad.addColorStop(0, rgb(mix(lit)));
   grad.addColorStop(0.55, rgb(mix(mid)));
   grad.addColorStop(1, rgb(mix(dark)));
   g.fillStyle = grad;
-  g.beginPath();
-  for (let i = 0; i <= 72; i++){
-    const th = i/72*Math.PI*2;
+  const bodyPath = new Path2D();
+  for (let i = 0; i <= 160; i++){
+    const th = i/160*Math.PI*2;
     const r = bodyRadius(th, B);
     const x = Math.cos(th)*r, y = Math.sin(th)*r;
-    i ? g.lineTo(x,y) : g.moveTo(x,y);
+    i ? bodyPath.lineTo(x,y) : bodyPath.moveTo(x,y);
   }
-  g.closePath(); g.fill();
+  bodyPath.closePath();
+  g.fill(bodyPath);
 
-  // sun-side rim light
-  g.strokeStyle = "rgba(235,238,244,0.28)";
-  g.lineWidth = 3;
-  g.beginPath();
-  for (let i = 0; i <= 30; i++){
-    const th = -0.9 + i/30*1.8;
-    const r = bodyRadius(th, B)*0.995;
-    const x = Math.cos(th)*r, y = Math.sin(th)*r;
-    i ? g.lineTo(x,y) : g.moveTo(x,y);
-  }
-  g.stroke();
-
-  // ancient skin blotches
-  for (const b of blotch){
-    g.beginPath();
-    g.ellipse(Math.cos(b.a)*b.d*B, Math.sin(b.a)*b.d*B, b.r*B, b.r*B*0.7, b.a, 0, Math.PI*2);
-    g.fillStyle = `rgba(30,36,45,${b.o})`; g.fill();
-  }
+  // baked skin mottle, clipped to the body
+  g.save();
+  g.clip(bodyPath);
+  g.globalAlpha = 0.42;
+  g.globalCompositeOperation = "multiply";
+  g.drawImage(skinTex, -B*1.3, -B*1.3, B*2.6, B*2.6);
+  g.globalCompositeOperation = "source-over";
+  // sun-side sheen inside the silhouette
+  const sheen = g.createRadialGradient(B*0.75, -B*0.05, 0, B*0.75, -B*0.05, B*1.1);
+  sheen.addColorStop(0, "rgba(235,238,244,0.18)");
+  sheen.addColorStop(1, "rgba(235,238,244,0)");
+  g.globalAlpha = 1;
+  g.fillStyle = sheen;
+  g.fillRect(-B*1.3, -B*1.3, B*2.6, B*2.6);
+  g.restore();
 
   // bioluminescent fissures
   for (const f of fissures){
@@ -538,8 +585,8 @@ function drawJaws(g, t){
   if (open < 0.06) return; // mouth still folded flat against the body
   const close = jawClose(t);
   const skyC = skyAt(cy);
-  const skin = [56,66,79];
-  const hz = 0.30;
+  const skin = [44,52,63];
+  const hz = 0.26;
   const jc = [lerp(skin[0],skyC[0],hz), lerp(skin[1],skyC[1],hz), lerp(skin[2],skyC[2],hz)];
 
   g.save();
@@ -558,29 +605,43 @@ function drawJaws(g, t){
     const midO = [(rootO[0]+tip[0])/2, (rootO[1]+tip[1])/2 + s*R*1.7*spread];
     const midI = [(rootI[0]+tip[0])/2, (rootI[1]+tip[1])/2 + s*R*0.95*spread];
 
+    // jaw outline sampled from both quadratic edges, perturbed with fbm so no edge is clean
+    const seed = JAW_SEED[s < 0 ? 0 : 1];
+    const N = 26;
     g.beginPath();
-    g.moveTo(rootO[0], rootO[1]);
-    g.quadraticCurveTo(midO[0], midO[1], tip[0], tip[1]);
-    g.quadraticCurveTo(midI[0], midI[1], rootI[0], rootI[1]);
+    for (let k = 0; k <= N; k++){
+      const u = k/N;
+      const p = qp(rootO, midO, tip, u);
+      const wob = (fbm(u*4.5 + seed, seed, 3) - 0.5) * 9;
+      k ? g.lineTo(p[0], p[1] + s*wob) : g.moveTo(p[0], p[1] + s*wob);
+    }
+    for (let k = 0; k <= N; k++){
+      const u = k/N;
+      const p = qp(tip, midI, rootI, u);
+      const wob = (fbm(u*5.5 + seed + 20, seed, 3) - 0.5) * 7;
+      g.lineTo(p[0], p[1] + s*wob);
+    }
     g.closePath();
     g.fillStyle = rgb(jc); g.fill();
 
-    // teeth along the inner edge, pointing into the mouth
+    // irregular teeth along the inner edge, pointing into the mouth
     if (open > 0.35){
-      g.fillStyle = `rgba(150,158,170,${0.8*open})`;
-      for (let k = 0; k < 6; k++){
-        const u = 0.24 + k*0.105;
-        const p = qp(tip, midI, rootI, u);
-        const p2 = qp(tip, midI, rootI, u+0.02);
+      g.fillStyle = `rgba(124,132,144,${0.65*open})`;
+      for (const tt of teeth[s < 0 ? 0 : 1]){
+        const p = qp(tip, midI, rootI, tt.u);
+        const p2 = qp(tip, midI, rootI, tt.u+0.02);
         let nx = -(p2[1]-p[1]), ny = p2[0]-p[0];
         const nl = Math.hypot(nx,ny) || 1;
         nx /= nl; ny /= nl;
         if (ny*s > 0){ nx = -nx; ny = -ny; } // ensure teeth point toward the mouth axis
-        const len = (11 + (k%3)*6) * open;
-        const tx = -ny*6, ty = nx*6;
+        // tilt the fang slightly off the normal
+        const ca = Math.cos(tt.tilt), sa = Math.sin(tt.tilt);
+        const dxn = nx*ca - ny*sa, dyn = nx*sa + ny*ca;
+        const len = tt.len * open;
+        const tx = -dyn*tt.hw, ty = dxn*tt.hw;
         g.beginPath();
         g.moveTo(p[0]-tx, p[1]-ty);
-        g.lineTo(p[0]+nx*len, p[1]+ny*len);
+        g.lineTo(p[0]+dxn*len, p[1]+dyn*len);
         g.lineTo(p[0]+tx, p[1]+ty);
         g.closePath(); g.fill();
       }
@@ -723,6 +784,7 @@ function render(tRaw){
   drawScene(t);
   const cam = handheld(t);
   ctx.save();
+  ctx.filter = "blur(0.6px)"; // lens/sensor softness — kills vector-crisp edges
   ctx.translate(W/2, H/2);
   ctx.rotate(cam.rot);
   ctx.scale(cam.zoom, cam.zoom);
